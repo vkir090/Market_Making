@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Market Making – Quant Prep (Solo)</title>
+  <style>
+    :root{--bg:#0f1220;--panel:#151936;--accent:#7bd88f;--accent2:#8bd3ff;--text:#eef1ff;--muted:#a8b0d3;--danger:#ff6b6b;--warn:#ffd166}
+    *{box-sizing:border-box}html,body{height:100%}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--text);
+         background:radial-gradient(1000px 600px at 10% -10%, #1a1f45 0%, #0f1220 60%)}
+    header{position:sticky;top:0;z-index:5;backdrop-filter:blur(8px);background:rgb(15 18 32 / 72%);
+           border-bottom:1px solid #232955;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    header h1{margin:0;font-size:18px;letter-spacing:.3px}
+    nav{display:flex;gap:8px;flex-wrap:wrap}
+    nav button{background:var(--panel);color:var(--text);border:1px solid #232955;padding:8px 12px;border-radius:10px;cursor:pointer}
+    nav button.active{border-color:var(--accent);box-shadow:0 0 0 2px rgb(123 216 143 / .25) inset}
+    main{padding:16px;max-width:1200px;margin:0 auto}
+    .card{background:linear-gradient(180deg,#161a3a 0%,#10142c 100%);border:1px solid #232955;border-radius:14px;padding:16px;margin:10px 0;box-shadow:0 8px 24px rgb(0 0 0 / .25)}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+    .grid{display:grid;gap:12px}.grid.cols-2{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+    label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+    input,select{width:100%;background:#0c1030;color:var(--text);border:1px solid #232955;padding:10px 12px;border-radius:10px;outline:none}
+    input.big{font-size:24px;text-align:center}
+    .btn{background:var(--accent);color:#0a1320;border:0;padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:700}
+    .btn.secondary{background:var(--accent2)}.btn.ghost{background:transparent;color:var(--text);border:1px solid #2a316a}.btn.danger{background:var(--danger);color:white}
+    .muted{color:var(--muted)} .center{text-align:center}
+    .pill{padding:6px 10px;border:1px solid #2a316a;border-radius:999px;color:var(--muted)}
+    .timer{font-variant-numeric:tabular-nums}
+    .question{font-size:28px;margin:8px 0 12px}
+    table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+    th,td{padding:8px 10px;border-bottom:1px solid #232955}
+    tr:hover td{background:#101536}
+    .ok{color:var(--accent)}.bad{color:var(--danger)}.warn{color:var(--warn)}
+    .linklike{color:var(--accent2);cursor:pointer;text-decoration:underline}
+    kbd{background:#0c1030;border:1px solid #232955;border-radius:6px;padding:2px 6px}
+  </style>
+</head>
+<body>
+<header>
+  <h1>📈 Market Making – Solo</h1>
+  <nav id="tabs"></nav>
+  <div style="margin-left:auto"></div>
+  <button class="btn ghost" id="exportJson">Export JSON</button>
+  <button class="btn ghost" id="exportCsv">Export CSV</button>
+  <button class="btn ghost" id="resetAll">Reset</button>
+</header>
+<main id="app"></main>
+
+<script>
+/************* Utils *************/
+const $=(s,e=document)=>e.querySelector(s);
+const $$=(s,e=document)=>[...e.querySelectorAll(s)];
+const now=()=>performance.now();
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const fmtMs=ms=>(ms/1000).toFixed(2)+"s";
+function dl(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href);}
+const rint=(a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+const rnorm=(mean,sd)=>mean + sd*Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random());
+
+/************* Storage (scoped) *************/
+const DBKEY='mmg_db_v1';
+function load(key,def){try{return JSON.parse(localStorage.getItem(key))||structuredClone(def);}catch{ return structuredClone(def);}}
+function save(key,val){localStorage.setItem(key,JSON.stringify(val));}
+let DB=load(DBKEY,{sessions:[],highscores:{}});
+
+function pushSession(entry){
+  DB.sessions.push({...entry, date:new Date().toISOString()});
+  const sc=entry.stats?.pnl ?? 0;
+  if(!DB.highscores.mmg || sc>DB.highscores.mmg.pnl){
+    DB.highscores.mmg={pnl:sc, when:new Date().toISOString(), detail:entry.stats};
+  }
+  save(DBKEY,DB);
+}
+
+/************* UI helpers *************/
+function card(html=''){ const d=document.createElement('div'); d.className='card'; d.innerHTML=html; return d; }
+function formRow(items){ const r=document.createElement('div'); r.className='row grid cols-2'; items.forEach(x=>r.appendChild(x)); return r; }
+function btn(label,fn,cls='btn'){ const b=document.createElement('button'); b.className=cls; b.textContent=label; b.onmousedown=e=>e.preventDefault(); b.onclick=fn; return b; }
+function numberField(label,min,max,step,val,onInput,allowFloat=false){
+  const w=document.createElement('div'); const id='n'+Math.random().toString(36).slice(2);
+  w.innerHTML=`<label for="${id}">${label}</label><input id="${id}" ${allowFloat?'':'inputmode="decimal"'} type="number" min="${min}" max="${max}" step="${step}" value="${val}">`;
+  const el=$('input',w); el.addEventListener('input',e=>onInput(allowFloat?parseFloat(e.target.value):parseInt(e.target.value))); return w;
+}
+function selectField(label,opts,onCh,val){
+  const w=document.createElement('div'); const id='s'+Math.random().toString(36).slice(2);
+  w.innerHTML=`<label for="${id}">${label}</label><select id="${id}">${opts.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select>`;
+  const el=$('select',w); el.value=val; el.addEventListener('change',e=>onCh(e.target.value)); return w;
+}
+function checkboxField(label,checked,onCh){ const w=document.createElement('div');
+  const id='c'+Math.random().toString(36).slice(2);
+  w.innerHTML=`<label><input id="${id}" type="checkbox" ${checked?'checked':''}> ${label}</label>`;
+  $('#'+id,w).addEventListener('change',e=>onCh(e.target.checked)); return w;
+}
+function table(rows, headers, rawCols = []) {
+  const esc = s => (s ?? '').toString().replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+  const thead = `<thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
+  const tbody = `<tbody>${
+    rows.map(r => `<tr>${
+      r.map((c, idx) => `<td>${rawCols.includes(idx) ? (c ?? '') : esc(c)}</td>`).join('')
+    }</tr>`).join('')
+  }</tbody>`;
+  return `<table>${thead}${tbody}</table>`;
+}
+
+/************* App-Shell *************/
+const tabs=[
+  {id:'mmg', label:'Market Making', view:viewMMG},
+  {id:'stats', label:'Statistik', view:viewStats},
+  {id:'settings', label:'Einstellungen', view:viewSettings},
+];
+let currentTab=localStorage.getItem('mmg_tab')||'mmg';
+function renderTabs(){ const nav=$('#tabs'); nav.innerHTML=''; tabs.forEach(t=>{ const b=document.createElement('button'); b.textContent=t.label; b.className=currentTab===t.id?'active':''; b.onclick=()=>{currentTab=t.id; localStorage.setItem('mmg_tab',currentTab); render();}; nav.appendChild(b);});}
+function render(){ renderTabs(); const root=$('#app'); root.innerHTML=''; (tabs.find(t=>t.id===currentTab)||tabs[0]).view(root); }
+
+/************* Export / Reset *************/
+$('#exportJson').onclick=()=>dl('mmg_stats_'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(DB,null,2),'application/json');
+$('#exportCsv').onclick=()=>{
+  const rows=[["module","date","pnl","fills","quotes","fillRate","avgSpread","avgMs","settings_json","detail_json"]];
+  for(const s of DB.sessions.filter(s=>s.module==='mmg')){
+    rows.push(['mmg',s.date,s.stats?.pnl??'',s.stats?.fills??'',s.stats?.quotes??'',s.stats?.fillRate??'',s.stats?.avgSpread??'',s.stats?.avgMs??'',JSON.stringify(s.settings||{}),JSON.stringify(s.perQuestion||[])]);
+  }
+  dl('mmg_stats_'+new Date().toISOString().slice(0,10)+'.csv', rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'), 'text/csv');
+};
+$('#resetAll').onclick=()=>{ if(confirm('Alle lokalen Daten (Sessions/Highscores) löschen?')){ localStorage.removeItem(DBKEY); DB=load(DBKEY,{sessions:[],highscores:{}}); render(); } };
+
+/************* View: Market Making *************/
+function viewMMG(root){
+  root.appendChild(card(`<h2>📈 Market Making</h2>
+    <div class="muted">Quote zweiseitig auf Basis einer Fair-Value-Schätzung. Danach wird ein Marktereignis simuliert (Preis ~ Normal(Fair, σ)). Fills erzeugen P&amp;L: <b>Ask-Fill</b> = Ask − Preis, <b>Bid-Fill</b> = Preis − Bid. <b>Auto-Advance</b>, <b>Pause/Resume</b> (Pausenzeit zählt nicht), <b>Skip</b> ohne Malus.</div>`));
+
+  const cfg={
+    n:30, seconds:12*60,   // 12 Min default
+    sigma:0.8,             // Volatilität (Std)
+    tick:0.1,
+    drift:0.0,
+    auto:true
+  };
+  const panel=card(); panel.appendChild(formRow([
+    numberField('Quotes',5,120,1,cfg.n,v=>cfg.n=v),
+    numberField('Zeit (s)',60,3600,10,cfg.seconds,v=>cfg.seconds=v),
+    numberField('Volatilität σ',0.1,5,0.1,cfg.sigma,v=>cfg.sigma=v,true),
+    numberField('Tick',0.01,1,0.01,cfg.tick,v=>cfg.tick=v,true),
+    numberField('Drift/Step',-0.5,0.5,0.05,cfg.drift,v=>cfg.drift=v,true),
+    checkboxField('Auto-Advance', cfg.auto, v=>cfg.auto=v),
+    btn('Start',()=>run())
+  ]));
+  root.appendChild(panel);
+
+  const best=DB.highscores.mmg; const hi=card('<h3>🏆 Highscore (P&L)</h3>');
+  hi.insertAdjacentHTML('beforeend', best?`<div class="pill">P&L: <b>${best.pnl.toFixed(2)}</b> · ${new Date(best.when).toLocaleString()}</div>`:'<div class="muted">Noch kein Highscore.</div>');
+  root.appendChild(hi);
+
+  function roundToTick(x){ return Math.round(x/cfg.tick)*cfg.tick; }
+
+  // Pfad für Fair Value (random walk)
+  const fairPath = (()=>{ 
+    let f=rint(90,110); const path=[]; 
+    for(let i=0;i<cfg.n;i++){ f = f + cfg.drift + rnorm(0,cfg.sigma*0.5); path.push(roundToTick(f)); }
+    return path;
+  })();
+
+  function run(){
+    const ui=card(); root.appendChild(ui);
+    ui.innerHTML=`
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <span class="pill">Zeit: <span id="t" class="timer"></span></span>
+        <span class="pill">Quote: <b id="qc">1</b> / ${cfg.n}</span>
+        <span class="pill">P&L: <b id="pnl">0.00</b></span>
+      </div>
+      <div class="question">Fair Value ≈ <b id="fv">0.0</b>  ·  σ = <b id="sg">0.0</b></div>
+      <div class="row" style="align-items:center">
+        <div style="flex:1">
+          <label>Bid</label>
+          <input id="bid" class="big" inputmode="decimal" placeholder="z. B. 100.3">
+        </div>
+        <div style="flex:1">
+          <label>Ask</label>
+          <input id="ask" class="big" inputmode="decimal" placeholder="z. B. 100.7">
+        </div>
+        <button id="ok" class="btn">OK</button>
+        <button id="skip" class="btn ghost">Skip</button>
+        <button id="pause" class="btn ghost">Pause</button>
+        <button id="abort" class="btn danger">Abbrechen</button>
+      </div>
+      <div class="muted" id="info"></div>`;
+
+    const el={t:$('#t',ui),qc:$('#qc',ui),pnl:$('#pnl',ui),fv:$('#fv',ui),sg:$('#sg',ui),
+              bid:$('#bid',ui),ask:$('#ask',ui),ok:$('#ok',ui),skip:$('#skip',ui),pause:$('#pause',ui),abort:$('#abort',ui),info:$('#info',ui)};
+
+    let i=0, pnl=0, fills=0, quotes=0, spreadSum=0, per=[];
+    let paused=false, pauseT=0, tStart=performance.now(), tPause=0, running=true;
+    let qStart=now(), qPaused=0, qPauseStart=0;
+
+    function tick(){ let tNow=performance.now(); if(paused) tNow=tPause; const used=tNow-tStart-pauseT; const left=Math.max(0,cfg.seconds*1000 - used); el.t.textContent=(left/1000).toFixed(1)+'s'; if(left<=0&&running){finish();return;} if(running) requestAnimationFrame(tick); }
+    function show(){ const f=fairPath[i]; el.fv.textContent=f.toFixed(2); el.sg.textContent=cfg.sigma.toFixed(2); el.qc.textContent=String(i+1); el.bid.value=''; el.ask.value=''; el.bid.focus(); el.info.textContent='Gültig: Ask > Bid; Tick '+cfg.tick; qStart=now(); qPaused=0; }
+    function next(){ if(i>=cfg.n){ finish(); return; } show(); }
+    function parseNum(x){ const v=Number(String(x).replace(',','.')); return Number.isFinite(v)?v:null; }
+
+    function submit(kind){
+      const bid=parseNum(el.bid.value), ask=parseNum(el.ask.value);
+      if(kind==='skip'){ per.push({f:fairPath[i],sigma:cfg.sigma,bid:null,ask:null,fill:'none',price:null,pnl:0,ms:Math.round(now()-qStart - qPaused)}); i++; next(); return; }
+      if(bid===null || ask===null || !(ask>bid)){ el.info.textContent='Bitte gültig quoten (Ask > Bid).'; return; }
+
+      quotes++; spreadSum += (ask-bid);
+      const mark = roundToTick(rnorm(fairPath[i], cfg.sigma));
+      let fill='none', tradePrice=null, delta=0;
+      if(mark >= ask){ fill='ask'; tradePrice=ask; delta = (ask - mark); }
+      else if(mark <= bid){ fill='bid'; tradePrice=bid; delta = (mark - bid); }
+      // delta ist für ask positiv (verkaufen über true → Gewinn), für bid negativ; korrigieren:
+      let pnlInc=0;
+      if(fill==='ask'){ pnlInc = (tradePrice - mark); fills++; }
+      else if(fill==='bid'){ pnlInc = (mark - tradePrice); fills++; }
+      pnl += pnlInc;
+
+      const ms=Math.round(now()-qStart - qPaused);
+      per.push({f:fairPath[i],sigma:cfg.sigma,bid,ask,fill,price:tradePrice,mark,pnl:parseFloat(pnlInc.toFixed(2)),ms});
+      el.pnl.textContent=pnl.toFixed(2);
+      i++; next();
+    }
+
+    function pause(){
+      if(!paused){ paused=true; tPause=performance.now(); qPauseStart=now(); el.pause.textContent='Resume'; }
+      else { paused=false; pauseT += performance.now()-tPause; qPaused += now()-qPauseStart; el.pause.textContent='Pause'; requestAnimationFrame(tick); }
+      (el.bid.value? el.ask : el.bid).focus();
+    }
+    function abort(){ if(confirm('Ohne Speichern beenden?')){ running=false; ui.innerHTML='<div class="card">Abgebrochen – nicht gespeichert.</div>'; } }
+
+    function finish(){
+      running=false;
+      const avgMs = per.length? Math.round(per.reduce((a,x)=>a+x.ms,0)/per.length):0;
+      const stats={
+        pnl: parseFloat(pnl.toFixed(2)),
+        fills, quotes, fillRate: quotes? (fills/quotes*100).toFixed(1)+'%':'0%',
+        avgSpread: quotes? (spreadSum/quotes).toFixed(3):'—',
+        avgMs
+      };
+      pushSession({module:'mmg', stats, perQuestion:per, settings:{...cfg}});
+
+      const rows=[["#","Fair","σ","Bid","Ask","Fill","Price","Mark","ΔP&L","ms"]];
+      per.forEach((x,j)=>rows.push([j+1,x.f.toFixed(2),x.sigma.toFixed(2),x.bid??'',x.ask??'',x.fill,x.price??'',x.mark??'',x.pnl??'',x.ms]));
+      const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+      const txt=per.map((x,j)=>`${j+1}. F=${x.f.toFixed(2)} σ=${x.sigma.toFixed(2)} | B=${x.bid??''} A=${x.ask??''} | ${x.fill}${x.price!=null?'@'+x.price:''} | mark=${x.mark??''} | dPnL=${x.pnl??''} | ${x.ms}ms`).join('\n');
+
+      ui.innerHTML=`<h3>Ergebnis</h3>
+        <div class="row">
+          <span class="pill">P&L: <b class="ok">${stats.pnl.toFixed ? stats.pnl.toFixed(2) : stats.pnl}</b></span>
+          <span class="pill">Fills: <b>${stats.fills}</b> / Quotes: <b>${stats.quotes}</b> (Fill-Rate ${stats.fillRate})</span>
+          <span class="pill">Ø Spread: <b>${stats.avgSpread}</b></span>
+          <span class="pill">Ø Zeit: <b>${fmtMs(stats.avgMs)}</b></span>
+        </div>
+        <div class="row"><button class="btn" id="dlCsv">Download CSV</button><button class="btn ghost" id="dlTxt">Download TXT</button></div>
+        ${table(per.map((x,idx)=>[idx+1,x.f.toFixed(2),x.sigma.toFixed(2),x.bid??'—',x.ask??'—',x.fill,x.price??'—',x.mark??'—', (x.pnl===0? '0.00' : (x.pnl??'')).toString(), x.ms]),['#','Fair','σ','Bid','Ask','Fill','Preis','Mark','ΔP&L','Zeit'])}`;
+      $('#dlCsv',ui).onclick=()=>dl('mmg_'+new Date().toISOString().replace(/[:.]/g,'-')+'.csv',csv,'text/csv');
+      $('#dlTxt',ui).onclick=()=>dl('mmg_'+new Date().toISOString().replace(/[:.]/g,'-')+'.txt',txt,'text/plain');
+      render();
+    }
+
+    // wiring
+    el.ok.onclick=()=>submit('ok');
+    el.skip.onclick=()=>submit('skip');
+    el.pause.onclick=pause;
+    el.abort.onclick=abort;
+
+    // Keyboard UX
+    el.bid.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); el.ask.focus(); }});
+    el.ask.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); submit('ok'); }});
+    const maybeAuto=()=>{ if(!cfg.auto) return; const b=Number(String(el.bid.value).replace(',','.')); const a=Number(String(el.ask.value).replace(',','.')); if(Number.isFinite(b)&&Number.isFinite(a)&&a>b) submit('ok'); };
+    el.bid.addEventListener('input',maybeAuto);
+    el.ask.addEventListener('input',maybeAuto);
+
+    requestAnimationFrame(tick); next();
+  }
+}
+
+/************* Statistik *************/
+function viewStats(root){
+  root.appendChild(card(`<h2>📊 Statistik</h2><div class="muted">Alle Läufe. Highscore = beste P&L.</div>`));
+  const arr=DB.sessions.filter(s=>s.module==='mmg');
+  const sum=f=>arr.reduce((a,x)=>a+(+f(x)||0),0);
+  const avg=(f)=>arr.length? (sum(f)/arr.length):0;
+  const avgMs=Math.round(avg(x=>x.stats?.avgMs));
+  const el=card(`<div class="row">
+      <span class="pill">Sessions: <b>${arr.length}</b></span>
+      <span class="pill">Ø P&L/Session: <b>${avg(x=>x.stats?.pnl).toFixed(2)}</b></span>
+      <span class="pill">Ø Zeit/Quote: <b>${isFinite(avgMs)?fmtMs(avgMs):'—'}</b></span>
+      <span class="pill">Highscore P&L: <b>${DB.highscores.mmg?.pnl?.toFixed ? DB.highscores.mmg.pnl.toFixed(2) : (DB.highscores.mmg?.pnl ?? '—')}</b></span>
+    </div>`);
+  const rows=arr.slice(-50).map((s,i)=>[
+    i+1, new Date(s.date).toLocaleString(),
+    s.stats.pnl?.toFixed ? s.stats.pnl.toFixed(2) : s.stats.pnl,
+    s.stats.fills, s.stats.quotes, s.stats.fillRate, s.stats.avgSpread,
+    (s.stats.avgMs/1000).toFixed(2)+'s',
+    `<span class="linklike" data-idx="${DB.sessions.indexOf(s)}">Details</span>`
+  ]);
+  el.insertAdjacentHTML('beforeend', table(rows,['#','Datum','P&L','Fills','Quotes','Fill-Rate','Ø Spread','Ø Zeit','Session'], [8]));
+  root.appendChild(el);
+  el.addEventListener('click',ev=>{
+    const t=ev.target.closest('.linklike'); if(!t) return;
+    const idx=+t.dataset.idx; const s=DB.sessions[idx];
+    const txt=(s?.perQuestion||[]).map((x,j)=>`${j+1}. F=${x.f} σ=${x.sigma} | B=${x.bid??''} A=${x.ask??''} | ${x.fill}${x.price!=null?'@'+x.price:''} | mark=${x.mark??''} | dPnL=${x.pnl??''} | ${x.ms}ms`).join('\n');
+    const url=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));
+    const a=document.createElement('a'); a.href=url; a.download='session_'+new Date(s.date).toISOString().replace(/[:.]/g,'-')+'.txt'; a.click(); URL.revokeObjectURL(url);
+  });
+}
+
+/************* Einstellungen *************/
+function viewSettings(root){
+  root.appendChild(card(`<h2>⚙️ Einstellungen</h2><div class="muted">Datenpflege.</div>`));
+  const box=card(); box.appendChild(formRow([
+    btn("Nur Highscore löschen",()=>{ delete DB.highscores.mmg; save(DBKEY,DB); alert("Highscore gelöscht."); },'btn ghost'),
+    btn("Alle MMG-Sessions löschen",()=>{ DB.sessions=DB.sessions.filter(s=>s.module!=='mmg'); save(DBKEY,DB); alert("Sessions gelöscht."); render(); },'btn danger'),
+  ]));
+  root.appendChild(box);
+}
+
+/* Start */
+render();
+</script>
+</main>
+</body>
+</html>
